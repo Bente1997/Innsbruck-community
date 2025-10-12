@@ -56,8 +56,25 @@
 
         /* Week grid (desktop/tablet) */
         .week{display:grid; gap:1rem; padding:1rem;}
-        @media(min-width:900px){ .week{grid-template-columns:repeat(7,1fr);} }
+        @media(min-width:900px){ 
+            .week{grid-template-columns:repeat(7,1fr);}
+            .week-wrapper { display: contents; }
+        }
         @media(min-width:600px) and (max-width:899px){ .week{grid-template-columns:repeat(3,1fr);} }
+        
+        /* Time period rows for alignment */
+        .time-period-row {
+            display: contents;
+        }
+        .time-period-row-header {
+            display: none;
+        }
+        @media(min-width:900px) {
+            .time-period-row-header {
+                display: block;
+                grid-column: 1 / -1;
+            }
+        }
 
         .day-header{position:sticky; top:6.25rem; background:var(--bg); padding:.25rem 0 .5rem; z-index:4}
         .dow{font-weight:600; text-transform:capitalize}
@@ -128,6 +145,33 @@
         .cta{align-self:flex-start; text-decoration:none; border-radius:10px; padding:.5rem .8rem; background:var(--brand); color:white; font-weight:600}
         .cta:hover{filter:brightness(1.05)}
         .empty{color:var(--muted); font-style:italic; padding:.5rem 0}
+
+        /* Time period sections */
+        .time-period {
+            margin-top: 1.25rem;
+        }
+        .time-period:first-of-type {
+            margin-top: 0;
+        }
+        .time-period-header {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            margin: 1.25rem 0 0.75rem 0;
+            font-size: 0.85rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: var(--muted);
+        }
+        .time-period-line {
+            flex: 1;
+            height: 1px;
+            background: linear-gradient(to right, var(--ring), transparent);
+        }
+        .time-period-label {
+            white-space: nowrap;
+        }
 
         /* Event Modal */
         .modal {
@@ -220,6 +264,7 @@
     </style>
 </head>
 <body>
+    <script src="scripts/date-helpers.js"></script> 
     <div class="container">
         <div class="toolbar">
             <div class="title">
@@ -262,7 +307,7 @@
         const DATA_SOURCES = [
             { organizer: 'DNA Trails', singles: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQcZJm7p8vV6KnyB2ZggoEQ9yi0maYoaTJk9QVvDByfrcJmtcp8v0emaURB6gWsX05wstW11FqdqIjv/pub?gid=0&single=true&output=tsv', recurring: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQcZJm7p8vV6KnyB2ZggoEQ9yi0maYoaTJk9QVvDByfrcJmtcp8v0emaURB6gWsX05wstW11FqdqIjv/pub?gid=1719385230&single=true&output=tsv', cancelled: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQcZJm7p8vV6KnyB2ZggoEQ9yi0maYoaTJk9QVvDByfrcJmtcp8v0emaURB6gWsX05wstW11FqdqIjv/pub?gid=469608839&single=true&output=tsv' },
         ];
-        const RECURRENCE_SPAN_WEEKS = 20;
+        const RECURRENCE_SPAN_WEEKS = 10;
 
         // ===== Helpers (date/time) =====
         function startOfWeek(d){ const x=new Date(d); const day=(x.getDay()+6)%7; x.setDate(x.getDate()-day); x.setHours(0,0,0,0); return x; }
@@ -324,6 +369,23 @@
         function endOfDay(d){ const x=new Date(d); x.setHours(23,59,59,999); return x; }
         function addMonths(d,n){ const x=new Date(d); x.setMonth(x.getMonth()+n); return x; }
 
+        // Fixed: Calculate the Nth occurrence of a day-of-week in a month
+        function findNthDayOfMonth(year, monthIndex, dayOfWeek, n) {
+            let date = new Date(year, monthIndex, 1);
+            let count = 0;
+            
+            while (date.getMonth() === monthIndex) {
+                if (date.getDay() === dayOfWeek) {
+                    count++;
+                    if (count === n) {
+                        return new Date(date); // Return a copy
+                    }
+                }
+                date.setDate(date.getDate() + 1);
+            }
+            return null; // Nth occurrence doesn't exist
+        }
+
         function toEvent(obj, fallbackOrganizer){
             const dag=parseDateNL(obj.dag); const st=parseTimeHM(obj.begintijd||''); const en=parseTimeHM(obj.eindtijd||'');
             const start=(dag&&st)?combineDateTime(dag,st):null; const end=(dag&&en)?combineDateTime(dag,en):null;
@@ -370,17 +432,126 @@
                             const freq=(o.herhaling||'weekly').toLowerCase(); const until=o.tot? endOfDay(parseDateNL(o.tot)) : rangeEnd;
                             let curStart,curEnd;
                             if(anchor){ curStart=combineDateTime(anchor,st); curEnd=combineDateTime(anchor,en); } else { continue; }
-                            // rewind close to rangeStart
-                            while(curStart>addWeeks(rangeStart,-8)){ const prev=(freq==='monthly')?addMonths(curStart,-1):addWeeks(curStart,-1); const prevEnd=(freq==='monthly')?addMonths(curEnd,-1):addWeeks(curEnd,-1); if(prev<rangeStart) break; curStart=prev; curEnd=prevEnd; }
+                            
+                            console.log(`📅 RECURRING EVENT: ${o.title}`);
+                            console.log(`  Anchor: ${anchor.toISOString().slice(0,10)}, Freq: ${freq}`);
+                            console.log(`  Initial curStart: ${curStart.toISOString().slice(0,10)}`);
+                            console.log(`  RangeStart: ${rangeStart.toISOString().slice(0,10)}, RangeEnd: ${rangeEnd.toISOString().slice(0,10)}`);
+                            
+                            // Only rewind if anchor is after rangeStart
+                            if(curStart > rangeStart) {
+                                console.log(`  Rewinding because curStart > rangeStart...`);
+                                
+                                if(freq === 'monthly') {
+                                    // For monthly: preserve the day-of-week pattern, don't just subtract months
+                                    const originalDayOfWeek = curStart.getDay();
+                                    const originalPosition = Math.ceil(curStart.getDate() / 7);
+                                    const durationMs = curEnd.getTime() - curStart.getTime();
+                                    
+                                    while(curStart > addWeeks(rangeStart, -8)) {
+                                        const prevMonth = new Date(curStart.getFullYear(), curStart.getMonth() - 1, 1);
+                                        const prevDate = findNthDayOfMonth(
+                                            prevMonth.getFullYear(),
+                                            prevMonth.getMonth(),
+                                            originalDayOfWeek,
+                                            originalPosition
+                                        );
+                                        
+                                        if(!prevDate || prevDate < rangeStart) {
+                                            console.log(`  Rewind stop: prevDate (${prevDate ? prevDate.toISOString().slice(0,10) : 'null'}) < rangeStart`);
+                                            break;
+                                        }
+                                        
+                                        prevDate.setHours(curStart.getHours(), curStart.getMinutes(), curStart.getSeconds(), curStart.getMilliseconds());
+                                        console.log(`  Rewound to: ${prevDate.toISOString().slice(0,10)}`);
+                                        curStart = prevDate;
+                                        curEnd = new Date(prevDate.getTime() + durationMs);
+                                    }
+                                } else {
+                                    // For weekly: simple week subtraction is fine
+                                    while(curStart>addWeeks(rangeStart,-8)){ 
+                                        const prev=addWeeks(curStart,-1); 
+                                        const prevEnd=addWeeks(curEnd,-1); 
+                                        if(prev<rangeStart) { 
+                                            console.log(`  Rewind stop: prev (${prev.toISOString().slice(0,10)}) < rangeStart`);
+                                            break; 
+                                        }
+                                        console.log(`  Rewound to: ${prev.toISOString().slice(0,10)}`);
+                                        curStart=prev; 
+                                        curEnd=prevEnd; 
+                                    }
+                                }
+                            } else {
+                                console.log(`  No rewind needed (curStart <= rangeStart)`);
+                            }
+                            
+                            console.log(`  After rewind, curStart: ${curStart.toISOString().slice(0,10)}`);
+                            
                             // forward
+                            let eventCount = 0;
                             while(curStart<=until && curStart<=rangeEnd){
                                 if(curEnd>=rangeStart){
                                     const dKey=curStart.toISOString().slice(0,10); const org=(o.organizer||src.organizer||'').trim(); const sport=(o.sport||'').trim(); const bt=(o.begintijd||'').trim();
                                     const k1=`${dKey}|${org}|${sport}|${bt}`; const k2=`${dKey}|${org}|${sport}`;
 
-                                    if(!(cancels.has(k1)||cancels.has(k2))){ const ev=toEvent({...o, dag:dKey}, src.organizer); ev.start=new Date(curStart); ev.end=new Date(curEnd); all.push(ev); }
+                                    if(!(cancels.has(k1)||cancels.has(k2))){ 
+                                        const ev=toEvent({...o, dag:dKey}, src.organizer); 
+                                        ev.start=new Date(curStart); 
+                                        ev.end=new Date(curEnd); 
+                                        console.log(`  ✅ Event ${++eventCount}: ${dKey} ${fmtTime(new Date(curStart))}`);
+                                        all.push(ev); 
+                                    } else {
+                                        console.log(`  ❌ Event cancelled: ${dKey}`);
+                                    }
                                 }
-                                if(freq==='monthly'){ curStart=addMonths(curStart,1); curEnd=addMonths(curEnd,1);} else { curStart=addWeeks(curStart,1); curEnd=addWeeks(curEnd,1);} 
+                                
+                                if(freq==='monthly'){ 
+                                    // Determine the structure of the *current* date
+                                    const originalDayOfWeek = curStart.getDay(); // 0=Sunday, 1=Monday...
+                                    const originalPosition = Math.ceil(curStart.getDate() / 7); // 1st, 2nd, 3rd, 4th
+                                    const durationMs = curEnd.getTime() - curStart.getTime(); 
+                                    
+                                    // Calculate the target month (next month)
+                                    const nextMonth = new Date(curStart.getFullYear(), curStart.getMonth() + 1, 1);
+                                    
+                                    // Find the new date based on the structure
+                                    const newDate = findNthDayOfMonth(
+                                        nextMonth.getFullYear(), 
+                                        nextMonth.getMonth(), 
+                                        originalDayOfWeek, 
+                                        originalPosition
+                                    );
+                                    
+                                    if(newDate) {
+                                        // Transfer the time (hours, minutes, seconds)
+                                        newDate.setHours(curStart.getHours(), curStart.getMinutes(), curStart.getSeconds(), curStart.getMilliseconds());
+                                        
+                                        curStart = newDate;
+                                        curEnd = new Date(newDate.getTime() + durationMs); 
+                                    } else {
+                                        // If the Nth day doesn't exist in the next month,
+                                        // try the month after (or skip)
+                                        const monthAfter = new Date(nextMonth.getFullYear(), nextMonth.getMonth() + 1, 1);
+                                        const newDateAfter = findNthDayOfMonth(
+                                            monthAfter.getFullYear(),
+                                            monthAfter.getMonth(),
+                                            originalDayOfWeek,
+                                            originalPosition
+                                        );
+                                        if(newDateAfter) {
+                                            newDateAfter.setHours(curStart.getHours(), curStart.getMinutes(), curStart.getSeconds(), curStart.getMilliseconds());
+                                            curStart = newDateAfter;
+                                            curEnd = new Date(newDateAfter.getTime() + durationMs);
+                                        } else {
+                                            // Skip this month if Nth day doesn't exist
+                                            break;
+                                        }
+                                    }
+                                } else { 
+                                    // Weekly recurrence logic
+                                    curStart=addWeeks(curStart,1); 
+                                    curEnd=addWeeks(curEnd,1);
+                                }
                             }
                         }
                     }catch(e){ console.warn('recurring', e); }
@@ -551,10 +722,49 @@
                 empty.textContent = 'No Events';
                 section.appendChild(empty);
             } else {
-                items.forEach(e => {
-                    const card = createEventCard(e);
-                    section.appendChild(card);
+                // Categorize events by time period
+                const morning = items.filter(e => new Date(e.start).getHours() < 12);
+                const afternoon = items.filter(e => {
+                    const hour = new Date(e.start).getHours();
+                    return hour >= 12 && hour < 18;
                 });
+                const evening = items.filter(e => new Date(e.start).getHours() >= 18);
+                
+                // Morning section
+                if (morning.length > 0) {
+                    const morningHeader = document.createElement('div');
+                    morningHeader.className = 'time-period-header';
+                    morningHeader.innerHTML = '<div class="time-period-line"></div><div class="time-period-label">🌅 Morning</div><div class="time-period-line"></div>';
+                    section.appendChild(morningHeader);
+                    morning.forEach(e => {
+                        const card = createEventCard(e);
+                        section.appendChild(card);
+                    });
+                }
+                
+                // Afternoon section
+                if (afternoon.length > 0) {
+                    const afternoonHeader = document.createElement('div');
+                    afternoonHeader.className = 'time-period-header';
+                    afternoonHeader.innerHTML = '<div class="time-period-line"></div><div class="time-period-label">☀️ Afternoon</div><div class="time-period-line"></div>';
+                    section.appendChild(afternoonHeader);
+                    afternoon.forEach(e => {
+                        const card = createEventCard(e);
+                        section.appendChild(card);
+                    });
+                }
+                
+                // Evening section
+                if (evening.length > 0) {
+                    const eveningHeader = document.createElement('div');
+                    eveningHeader.className = 'time-period-header';
+                    eveningHeader.innerHTML = '<div class="time-period-line"></div><div class="time-period-label">🌙 Evening</div><div class="time-period-line"></div>';
+                    section.appendChild(eveningHeader);
+                    evening.forEach(e => {
+                        const card = createEventCard(e);
+                        section.appendChild(card);
+                    });
+                }
             }
             container.appendChild(section);
         }
@@ -613,7 +823,13 @@
 
                 const days = groupByDay(EVENTS, monday);
                 calEl.innerHTML = '';
-                days.forEach(({day,items})=>{
+                
+                // Create day header sections
+                const headerRow = document.createElement('div');
+                headerRow.className = 'time-period-row-header';
+                headerRow.style.display = 'contents';
+                
+                days.forEach(({day}) => {
                     const column = document.createElement('section');
                     column.className = 'day';
                     column.innerHTML = `
@@ -622,19 +838,93 @@
                             <div class="date">${fmtDate(day)}</div>
                         </div>
                     `;
-                    if (items.length === 0) {
-                        const empty = document.createElement('div');
-                        empty.className = 'empty';
-                        empty.textContent = 'No Events';
-                        column.appendChild(empty);
-                    } else {
-                        items.forEach(e => {
+                    headerRow.appendChild(column);
+                });
+                calEl.appendChild(headerRow);
+                
+                // Morning row
+                const morningRow = document.createElement('div');
+                morningRow.className = 'time-period-row';
+                morningRow.style.display = 'contents';
+                
+                let hasMorning = false;
+                days.forEach(({day, items}) => {
+                    const morning = items.filter(e => new Date(e.start).getHours() < 12);
+                    if (morning.length > 0) hasMorning = true;
+                    
+                    const column = document.createElement('div');
+                    column.className = 'day-period';
+                    
+                    if (morning.length > 0) {
+                        const morningHeader = document.createElement('div');
+                        morningHeader.className = 'time-period-header';
+                        morningHeader.innerHTML = '<div class="time-period-line"></div><div class="time-period-label">🌅 Morning</div><div class="time-period-line"></div>';
+                        column.appendChild(morningHeader);
+                        morning.forEach(e => {
                             const card = createEventCard(e);
                             column.appendChild(card);
                         });
                     }
-                    calEl.appendChild(column);
+                    morningRow.appendChild(column);
                 });
+                if (hasMorning) calEl.appendChild(morningRow);
+                
+                // Afternoon row
+                const afternoonRow = document.createElement('div');
+                afternoonRow.className = 'time-period-row';
+                afternoonRow.style.display = 'contents';
+                
+                let hasAfternoon = false;
+                days.forEach(({day, items}) => {
+                    const afternoon = items.filter(e => {
+                        const hour = new Date(e.start).getHours();
+                        return hour >= 12 && hour < 18;
+                    });
+                    if (afternoon.length > 0) hasAfternoon = true;
+                    
+                    const column = document.createElement('div');
+                    column.className = 'day-period';
+                    
+                    if (afternoon.length > 0) {
+                        const afternoonHeader = document.createElement('div');
+                        afternoonHeader.className = 'time-period-header';
+                        afternoonHeader.innerHTML = '<div class="time-period-line"></div><div class="time-period-label">☀️ Afternoon</div><div class="time-period-line"></div>';
+                        column.appendChild(afternoonHeader);
+                        afternoon.forEach(e => {
+                            const card = createEventCard(e);
+                            column.appendChild(card);
+                        });
+                    }
+                    afternoonRow.appendChild(column);
+                });
+                if (hasAfternoon) calEl.appendChild(afternoonRow);
+                
+                // Evening row
+                const eveningRow = document.createElement('div');
+                eveningRow.className = 'time-period-row';
+                eveningRow.style.display = 'contents';
+                
+                let hasEvening = false;
+                days.forEach(({day, items}) => {
+                    const evening = items.filter(e => new Date(e.start).getHours() >= 18);
+                    if (evening.length > 0) hasEvening = true;
+                    
+                    const column = document.createElement('div');
+                    column.className = 'day-period';
+                    
+                    if (evening.length > 0) {
+                        const eveningHeader = document.createElement('div');
+                        eveningHeader.className = 'time-period-header';
+                        eveningHeader.innerHTML = '<div class="time-period-line"></div><div class="time-period-label">🌙 Evening</div><div class="time-period-line"></div>';
+                        column.appendChild(eveningHeader);
+                        evening.forEach(e => {
+                            const card = createEventCard(e);
+                            column.appendChild(card);
+                        });
+                    }
+                    eveningRow.appendChild(column);
+                });
+                if (hasEvening) calEl.appendChild(eveningRow);
                 calEl.querySelectorAll('.card').forEach(card => {
                     const eventType = card.querySelector('.tag:nth-child(2)').textContent.trim();
                     if (activeFilter !== 'all' && eventType !== activeFilter) {
